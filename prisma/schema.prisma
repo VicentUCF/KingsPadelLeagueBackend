@@ -1,0 +1,660 @@
+generator client {
+  provider        = "prisma-client-js"
+  previewFeatures = ["driverAdapters"]
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+//////////////////////////////////////////////////////
+// ENUMS
+//////////////////////////////////////////////////////
+
+enum GlobalUserRole {
+  ADMIN
+  USER
+}
+
+enum SeasonStatus {
+  DRAFT
+  ACTIVE
+  FINISHED
+  ARCHIVED
+}
+
+enum TeamRole {
+  PRESIDENT
+  DELEGATE
+}
+
+enum MembershipType {
+  REGULAR
+  GUEST
+}
+
+enum MembershipStatus {
+  ACTIVE
+  ENDED
+  REMOVED
+}
+
+enum MatchdayStage {
+  REGULAR
+  PLAY_IN
+  SEMIFINAL
+  FINAL
+}
+
+enum MatchdayStatus {
+  DRAFT
+  OPEN
+  IN_PROGRESS
+  CLOSED
+}
+
+enum FixtureStatus {
+  SCHEDULED
+  READY
+  IN_PROGRESS
+  PLAYED
+  FORFEIT
+  CANCELED
+}
+
+enum LineupStatus {
+  DRAFT
+  SUBMITTED
+  LOCKED
+  PUBLISHED
+}
+
+enum PairType {
+  PAIR_ONE
+  PAIR_TWO
+}
+
+enum PairMatchStatus {
+  SCHEDULED
+  PLAYED
+  FORFEIT
+  CANCELED
+}
+
+enum RequestStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  CANCELED
+}
+
+enum RosterChangeActionType {
+  ADD_REGULAR
+  REMOVE_REGULAR
+}
+
+enum SanctionType {
+  LATE_LINEUP
+  ADMIN_DECISION
+}
+
+enum MvpElectionStatus {
+  DRAFT
+  NOMINATIONS_OPEN
+  INTERNAL_VOTING_OPEN
+  PUBLIC_VOTING_OPEN
+  CLOSED
+}
+
+enum VoteType {
+  INTERNAL
+  PUBLIC
+}
+
+//////////////////////////////////////////////////////
+// IDENTITY / ACCESS
+//////////////////////////////////////////////////////
+
+model User {
+  id           String   @id @default(cuid())
+  email        String   @unique
+  username     String   @unique
+  passwordHash String
+  displayName  String
+  isActive     Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  globalRoles UserGlobalRole[]
+  player      Player?
+
+  teamRoleAssignments TeamRoleAssignment[]
+
+  lineupSubmittedBy    Lineup[] @relation("LineupSubmittedBy")
+  lineupLastModifiedBy Lineup[] @relation("LineupLastModifiedBy")
+
+  rosterChangeRequestedBy RosterChangeRequest[] @relation("RosterChangeRequestedBy")
+  rosterChangeDecidedBy   RosterChangeRequest[] @relation("RosterChangeDecidedBy")
+
+  guestApprovalRequestedBy GuestApprovalRequest[] @relation("GuestApprovalRequestedBy")
+  guestApprovalDecidedBy   GuestApprovalRequest[] @relation("GuestApprovalDecidedBy")
+
+  sanctionsApplied  Sanction[] @relation("SanctionAppliedBy")
+  sanctionsReversed Sanction[] @relation("SanctionReversedBy")
+
+  mvpVotes       MvpVote[]       @relation("MvpVoteVoter")
+  mvpNominations MvpNomination[] @relation("MvpNominationCreatedBy")
+
+  @@index([isActive])
+}
+
+model UserGlobalRole {
+  id        String         @id @default(cuid())
+  userId    String
+  role      GlobalUserRole
+  createdAt DateTime       @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, role])
+  @@index([role])
+}
+
+//////////////////////////////////////////////////////
+// CORE DOMAIN
+//////////////////////////////////////////////////////
+
+model Player {
+  id              String    @id @default(cuid())
+  userId          String?   @unique
+  firstName       String
+  lastName        String
+  nickName        String?
+  fullName        String?
+  profileImageUrl String?
+  birthDate       DateTime?
+  dominantSide    String?
+  bio             String?
+  isActive        Boolean   @default(true)
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  user User? @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  memberships TeamMembership[]
+
+  lineupPairsAsPlayerOne LineupPair[] @relation("LineupPairPlayerOne")
+  lineupPairsAsPlayerTwo LineupPair[] @relation("LineupPairPlayerTwo")
+
+  rosterChangeRequests  RosterChangeRequest[]
+  guestApprovalRequests GuestApprovalRequest[]
+
+  mvpElectionWins  MvpElection[]   @relation("MvpElectionWinnerPlayer")
+  mvpNominations   MvpNomination[]
+  mvpVotesReceived MvpVote[]       @relation("MvpVotePlayer")
+
+  @@index([isActive])
+  @@index([lastName, firstName])
+}
+
+model Season {
+  id         String       @id @default(cuid())
+  name       String
+  slug       String       @unique
+  year       Int
+  status     SeasonStatus
+  startsAt   DateTime
+  endsAt     DateTime?
+  version    Int          @default(1)
+  createdAt  DateTime     @default(now())
+  updatedAt  DateTime     @updatedAt
+  archivedAt DateTime?
+
+  teams                 Team[]
+  teamRoleAssignments   TeamRoleAssignment[]
+  teamMemberships       TeamMembership[]
+  matchdays             Matchday[]
+  fixtures              Fixture[]
+  rosterChangeRequests  RosterChangeRequest[]
+  guestApprovalRequests GuestApprovalRequest[]
+  sanctions             Sanction[]
+  standingsSnapshots    SeasonStandingsSnapshot[]
+  mvpElections          MvpElection[]
+  mvpNominations        MvpNomination[]
+  mvpVotes              MvpVote[]
+
+  @@index([status])
+  @@index([year])
+}
+
+model Team {
+  id             String    @id @default(cuid())
+  seasonId       String
+  name           String
+  slug           String
+  shortName      String
+  description    String?
+  logoUrl        String?
+  primaryColor   String?
+  secondaryColor String?
+  isActive       Boolean   @default(true)
+  version        Int       @default(1)
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+  archivedAt     DateTime?
+
+  season Season @relation(fields: [seasonId], references: [id], onDelete: Restrict)
+
+  roleAssignments TeamRoleAssignment[]
+  memberships     TeamMembership[]
+
+  homeFixtures Fixture[] @relation("FixtureHomeTeam")
+  awayFixtures Fixture[] @relation("FixtureAwayTeam")
+  wonFixtures  Fixture[] @relation("FixtureWinnerTeam")
+  lostFixtures Fixture[] @relation("FixtureLoserTeam")
+
+  lineups Lineup[]
+
+  rosterChangeRequests  RosterChangeRequest[]
+  guestApprovalRequests GuestApprovalRequest[]
+  sanctions             Sanction[]
+  standingsSnapshots    SeasonStandingsSnapshot[]
+
+  mvpNominations       MvpNomination[]
+  mvpVotesAsSourceTeam MvpVote[]       @relation("MvpVoteSourceTeam")
+
+  @@unique([seasonId, name])
+  @@unique([seasonId, slug])
+  @@index([seasonId, isActive])
+}
+
+model TeamRoleAssignment {
+  id            String    @id @default(cuid())
+  seasonId      String
+  teamId        String
+  userId        String
+  role          TeamRole
+  effectiveFrom DateTime
+  effectiveTo   DateTime?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  season Season @relation(fields: [seasonId], references: [id], onDelete: Restrict)
+  team   Team   @relation(fields: [teamId], references: [id], onDelete: Restrict)
+  user   User   @relation(fields: [userId], references: [id], onDelete: Restrict)
+
+  @@index([seasonId, teamId, role])
+  @@index([userId, role])
+  @@index([effectiveFrom, effectiveTo])
+}
+
+model TeamMembership {
+  id               String           @id @default(cuid())
+  seasonId         String
+  teamId           String
+  playerId         String
+  fixtureId        String?
+  type             MembershipType
+  status           MembershipStatus
+  effectiveFrom    DateTime
+  effectiveTo      DateTime?
+  approvedByUserId String?
+  approvalNotes    String?
+  removedAt        DateTime?
+  createdAt        DateTime         @default(now())
+  updatedAt        DateTime         @updatedAt
+
+  season  Season   @relation(fields: [seasonId], references: [id], onDelete: Restrict)
+  team    Team     @relation(fields: [teamId], references: [id], onDelete: Restrict)
+  player  Player   @relation(fields: [playerId], references: [id], onDelete: Restrict)
+  fixture Fixture? @relation(fields: [fixtureId], references: [id], onDelete: Restrict)
+
+  @@index([seasonId, teamId, status])
+  @@index([playerId, seasonId])
+  @@index([type, status])
+  @@index([fixtureId])
+  @@index([effectiveFrom, effectiveTo])
+}
+
+//////////////////////////////////////////////////////
+// COMPETITION
+//////////////////////////////////////////////////////
+
+model Matchday {
+  id               String         @id @default(cuid())
+  seasonId         String
+  number           Int
+  stage            MatchdayStage
+  name             String
+  description      String?
+  lineupDeadlineAt DateTime
+  lineupsPublishAt DateTime
+  scheduledDate    DateTime
+  status           MatchdayStatus
+  createdAt        DateTime       @default(now())
+  updatedAt        DateTime       @updatedAt
+  closedAt         DateTime?
+
+  season Season @relation(fields: [seasonId], references: [id], onDelete: Restrict)
+
+  fixtures    Fixture[]
+  sanctions   Sanction[]
+  mvpElection MvpElection?
+
+  mvpNominations MvpNomination[]
+  mvpVotes       MvpVote[]
+
+  @@unique([seasonId, number, stage])
+  @@index([seasonId, stage, status])
+  @@index([scheduledDate])
+}
+
+model Fixture {
+  id                String        @id @default(cuid())
+  seasonId          String
+  matchdayId        String
+  stage             MatchdayStage
+  homeTeamId        String
+  awayTeamId        String
+  scheduledAt       DateTime
+  playedAt          DateTime?
+  status            FixtureStatus
+  homePointsAwarded Int?
+  awayPointsAwarded Int?
+  winnerTeamId      String?
+  loserTeamId       String?
+  isForfeit         Boolean       @default(false)
+  forfeitReason     String?
+  version           Int           @default(1)
+  createdAt         DateTime      @default(now())
+  updatedAt         DateTime      @updatedAt
+  canceledAt        DateTime?
+
+  season   Season   @relation(fields: [seasonId], references: [id], onDelete: Restrict)
+  matchday Matchday @relation(fields: [matchdayId], references: [id], onDelete: Restrict)
+
+  homeTeam   Team  @relation("FixtureHomeTeam", fields: [homeTeamId], references: [id], onDelete: Restrict)
+  awayTeam   Team  @relation("FixtureAwayTeam", fields: [awayTeamId], references: [id], onDelete: Restrict)
+  winnerTeam Team? @relation("FixtureWinnerTeam", fields: [winnerTeamId], references: [id], onDelete: Restrict)
+  loserTeam  Team? @relation("FixtureLoserTeam", fields: [loserTeamId], references: [id], onDelete: Restrict)
+
+  lineups         Lineup[]
+  pairMatches     PairMatch[]
+  sanctions       Sanction[]
+  guestRequests   GuestApprovalRequest[]
+  teamMemberships TeamMembership[]
+
+  @@index([seasonId, matchdayId, status])
+  @@index([homeTeamId])
+  @@index([awayTeamId])
+  @@index([scheduledAt])
+}
+
+model Lineup {
+  id                   String       @id @default(cuid())
+  fixtureId            String
+  teamId               String
+  submittedByUserId    String
+  lastModifiedByUserId String?
+  submittedAt          DateTime?
+  lockedAt             DateTime?
+  publishedAt          DateTime?
+  status               LineupStatus
+  isAdminOverride      Boolean      @default(false)
+  overrideReason       String?
+  version              Int          @default(1)
+  createdAt            DateTime     @default(now())
+  updatedAt            DateTime     @updatedAt
+
+  fixture            Fixture @relation(fields: [fixtureId], references: [id], onDelete: Restrict)
+  team               Team    @relation(fields: [teamId], references: [id], onDelete: Restrict)
+  submittedByUser    User    @relation("LineupSubmittedBy", fields: [submittedByUserId], references: [id], onDelete: Restrict)
+  lastModifiedByUser User?   @relation("LineupLastModifiedBy", fields: [lastModifiedByUserId], references: [id], onDelete: Restrict)
+
+  pairs LineupPair[]
+
+  @@unique([fixtureId, teamId])
+  @@index([fixtureId, status])
+  @@index([teamId])
+}
+
+model LineupPair {
+  id          String   @id @default(cuid())
+  lineupId    String
+  pairType    PairType
+  playerOneId String
+  playerTwoId String
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  lineup    Lineup @relation(fields: [lineupId], references: [id], onDelete: Cascade)
+  playerOne Player @relation("LineupPairPlayerOne", fields: [playerOneId], references: [id], onDelete: Restrict)
+  playerTwo Player @relation("LineupPairPlayerTwo", fields: [playerTwoId], references: [id], onDelete: Restrict)
+
+  pairMatchesAsHome PairMatch[] @relation("PairMatchHomeLineupPair")
+  pairMatchesAsAway PairMatch[] @relation("PairMatchAwayLineupPair")
+
+  @@unique([lineupId, pairType])
+  @@index([playerOneId])
+  @@index([playerTwoId])
+}
+
+model PairMatch {
+  id               String          @id @default(cuid())
+  fixtureId        String
+  pairType         PairType
+  homeLineupPairId String
+  awayLineupPairId String
+  pointsValue      Int
+  status           PairMatchStatus
+  homeSetsWon      Int?
+  awaySetsWon      Int?
+  homeGamesWon     Int?
+  awayGamesWon     Int?
+  winnerTeamId     String?
+  loserTeamId      String?
+  createdAt        DateTime        @default(now())
+  updatedAt        DateTime        @updatedAt
+
+  fixture Fixture @relation(fields: [fixtureId], references: [id], onDelete: Restrict)
+
+  homeLineupPair LineupPair @relation("PairMatchHomeLineupPair", fields: [homeLineupPairId], references: [id], onDelete: Restrict)
+  awayLineupPair LineupPair @relation("PairMatchAwayLineupPair", fields: [awayLineupPairId], references: [id], onDelete: Restrict)
+
+  @@unique([fixtureId, pairType])
+  @@index([fixtureId, status])
+}
+
+model SeasonStandingsSnapshot {
+  id             String   @id @default(cuid())
+  seasonId       String
+  teamId         String
+  matchesPlayed  Int      @default(0)
+  points         Int      @default(0)
+  gameDifference Int      @default(0)
+  gamesFor       Int      @default(0)
+  gamesAgainst   Int      @default(0)
+  sanctionsDelta Int      @default(0)
+  rank           Int
+  version        Int      @default(1)
+  recalculatedAt DateTime
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  season Season @relation(fields: [seasonId], references: [id], onDelete: Restrict)
+  team   Team   @relation(fields: [teamId], references: [id], onDelete: Restrict)
+
+  @@unique([seasonId, teamId])
+  @@index([seasonId, rank])
+  @@index([seasonId, points, gameDifference, gamesFor])
+}
+
+//////////////////////////////////////////////////////
+// ADMINISTRATION
+//////////////////////////////////////////////////////
+
+model RosterChangeRequest {
+  id                String                 @id @default(cuid())
+  seasonId          String
+  teamId            String
+  playerId          String
+  actionType        RosterChangeActionType
+  requestedByUserId String
+  justification     String
+  effectiveFrom     DateTime
+  status            RequestStatus
+  decidedByUserId   String?
+  decidedAt         DateTime?
+  decisionNotes     String?
+  canceledAt        DateTime?
+  createdAt         DateTime               @default(now())
+  updatedAt         DateTime               @updatedAt
+
+  season Season @relation(fields: [seasonId], references: [id], onDelete: Restrict)
+  team   Team   @relation(fields: [teamId], references: [id], onDelete: Restrict)
+  player Player @relation(fields: [playerId], references: [id], onDelete: Restrict)
+
+  requestedByUser User  @relation("RosterChangeRequestedBy", fields: [requestedByUserId], references: [id], onDelete: Restrict)
+  decidedByUser   User? @relation("RosterChangeDecidedBy", fields: [decidedByUserId], references: [id], onDelete: Restrict)
+
+  @@index([seasonId, teamId, status])
+  @@index([playerId, actionType])
+  @@index([effectiveFrom])
+}
+
+model GuestApprovalRequest {
+  id                String        @id @default(cuid())
+  seasonId          String
+  fixtureId         String
+  teamId            String
+  playerId          String
+  requestedByUserId String
+  justification     String
+  status            RequestStatus
+  decidedByUserId   String?
+  decidedAt         DateTime?
+  decisionNotes     String?
+  canceledAt        DateTime?
+  createdAt         DateTime      @default(now())
+  updatedAt         DateTime      @updatedAt
+
+  season  Season  @relation(fields: [seasonId], references: [id], onDelete: Restrict)
+  fixture Fixture @relation(fields: [fixtureId], references: [id], onDelete: Restrict)
+  team    Team    @relation(fields: [teamId], references: [id], onDelete: Restrict)
+  player  Player  @relation(fields: [playerId], references: [id], onDelete: Restrict)
+
+  requestedByUser User  @relation("GuestApprovalRequestedBy", fields: [requestedByUserId], references: [id], onDelete: Restrict)
+  decidedByUser   User? @relation("GuestApprovalDecidedBy", fields: [decidedByUserId], references: [id], onDelete: Restrict)
+
+  @@index([seasonId, fixtureId, teamId, status])
+  @@index([playerId])
+}
+
+model Sanction {
+  id               String       @id @default(cuid())
+  seasonId         String
+  teamId           String
+  fixtureId        String?
+  matchdayId       String?
+  type             SanctionType
+  pointsDelta      Int
+  reason           String
+  dedupeKey        String
+  appliedByUserId  String
+  appliedAt        DateTime
+  reversedAt       DateTime?
+  reversedByUserId String?
+  reversalReason   String?
+  createdAt        DateTime     @default(now())
+  updatedAt        DateTime     @updatedAt
+
+  season   Season    @relation(fields: [seasonId], references: [id], onDelete: Restrict)
+  team     Team      @relation(fields: [teamId], references: [id], onDelete: Restrict)
+  fixture  Fixture?  @relation(fields: [fixtureId], references: [id], onDelete: Restrict)
+  matchday Matchday? @relation(fields: [matchdayId], references: [id], onDelete: Restrict)
+
+  appliedByUser  User  @relation("SanctionAppliedBy", fields: [appliedByUserId], references: [id], onDelete: Restrict)
+  reversedByUser User? @relation("SanctionReversedBy", fields: [reversedByUserId], references: [id], onDelete: Restrict)
+
+  @@unique([seasonId, dedupeKey])
+  @@index([seasonId, teamId])
+  @@index([fixtureId])
+  @@index([matchdayId])
+}
+
+//////////////////////////////////////////////////////
+// MVP
+//////////////////////////////////////////////////////
+
+model MvpElection {
+  id                     String            @id @default(cuid())
+  seasonId               String
+  matchdayId             String            @unique
+  internalVotingOpensAt  DateTime
+  internalVotingClosesAt DateTime
+  publicVotingOpensAt    DateTime
+  publicVotingClosesAt   DateTime
+  status                 MvpElectionStatus
+  winnerPlayerId         String?
+  closedAt               DateTime?
+  version                Int               @default(1)
+  createdAt              DateTime          @default(now())
+  updatedAt              DateTime          @updatedAt
+
+  season       Season   @relation(fields: [seasonId], references: [id], onDelete: Restrict)
+  matchday     Matchday @relation(fields: [matchdayId], references: [id], onDelete: Restrict)
+  winnerPlayer Player?  @relation("MvpElectionWinnerPlayer", fields: [winnerPlayerId], references: [id], onDelete: Restrict)
+
+  nominations MvpNomination[]
+  votes       MvpVote[]
+
+  @@index([seasonId, status])
+}
+
+model MvpNomination {
+  id                String   @id @default(cuid())
+  seasonId          String
+  matchdayId        String
+  mvpElectionId     String
+  teamId            String
+  playerId          String
+  nominatedByUserId String
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  season          Season      @relation(fields: [seasonId], references: [id], onDelete: Restrict)
+  matchday        Matchday    @relation(fields: [matchdayId], references: [id], onDelete: Restrict)
+  mvpElection     MvpElection @relation(fields: [mvpElectionId], references: [id], onDelete: Restrict)
+  team            Team        @relation(fields: [teamId], references: [id], onDelete: Restrict)
+  player          Player      @relation(fields: [playerId], references: [id], onDelete: Restrict)
+  nominatedByUser User        @relation("MvpNominationCreatedBy", fields: [nominatedByUserId], references: [id], onDelete: Restrict)
+
+  @@unique([matchdayId, teamId])
+  @@index([seasonId, matchdayId])
+  @@index([playerId])
+}
+
+model MvpVote {
+  id            String   @id @default(cuid())
+  seasonId      String
+  matchdayId    String
+  mvpElectionId String
+  voterUserId   String
+  votedPlayerId String
+  sourceTeamId  String?
+  voteType      VoteType
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  season      Season      @relation(fields: [seasonId], references: [id], onDelete: Restrict)
+  matchday    Matchday    @relation(fields: [matchdayId], references: [id], onDelete: Restrict)
+  mvpElection MvpElection @relation(fields: [mvpElectionId], references: [id], onDelete: Restrict)
+
+  voterUser   User   @relation("MvpVoteVoter", fields: [voterUserId], references: [id], onDelete: Restrict)
+  votedPlayer Player @relation("MvpVotePlayer", fields: [votedPlayerId], references: [id], onDelete: Restrict)
+  sourceTeam  Team?  @relation("MvpVoteSourceTeam", fields: [sourceTeamId], references: [id], onDelete: Restrict)
+
+  @@index([seasonId, matchdayId, voteType])
+  @@index([votedPlayerId])
+  @@index([voterUserId])
+}
